@@ -38,7 +38,6 @@
     // ---------- الحالة ----------
     let cfg = { url: '', key: '' }, token = null, ctx = { bizId: null, user: null, fees: { service: 10, vat: 14 } };
     let downUntil = 0, flushing = false, authStale = false, seq = 0;
-    let payKeySupported = true;      // P0-6: flips off if the server has the old 2-arg confirm_payment
     let pending = [], failedList = [];
     const menuMap = {}, orderIndex = {};
     const changeCbs = [], syncedCbs = [];
@@ -161,7 +160,7 @@
             if (p.name === 'staff_create_order' && body) return { type: 'create_order', id: body.p_id, table: body.p_table, items: body.p_items, at: body.p_at };
             if (p.name === 'confirm_payment' && body) {
                 const row = orderRow(body.p_order);
-                return { type: 'pay', order: body.p_order, method: body.p_method, key: body.p_key || null, tableId: row && row.table_id, total: payTotal(row && row.subtotal) };
+                return { type: 'pay', order: body.p_order, method: body.p_method, tableId: row && row.table_id, total: payTotal(row && row.subtotal) };
             }
             return null;
         }
@@ -211,11 +210,7 @@
     function reqFor(op) {
         const base = cfg.url + '/rest/v1/', json = { 'Content-Type': 'application/json' };
         if (op.type === 'create_order') return [base + 'rpc/staff_create_order', 'POST', { p_table: op.table, p_items: op.items, p_id: op.id, p_at: op.at }];
-        if (op.type === 'pay') {
-            const b = { p_order: op.order, p_method: op.method };
-            if (op.key && payKeySupported) b.p_key = op.key;     // P0-6
-            return [base + 'rpc/confirm_payment', 'POST', b];
-        }
+        if (op.type === 'pay') return [base + 'rpc/confirm_payment', 'POST', { p_order: op.order, p_method: op.method }];
         if (op.type === 'status') return [base + 'orders?id=eq.' + encodeURIComponent(op.id), 'PATCH', { status: op.status }];
         if (op.type === 'table') return [base + 'tables?id=eq.' + encodeURIComponent(op.id), 'PATCH', { status: op.status }];
         if (op.type === 'expense') return [base + 'expenses', 'POST', op.body];
@@ -229,17 +224,20 @@
             const rows = await r.json(); return Array.isArray(rows) && rows.length > 0;
         } catch (e) { return null; }
     }
+    // لو رد الدفع ضاع واتعاد الإرسال: نتأكد الأول إن الطلب مش مدفوع (عشان ما يتخصمش مرتين)
+    async function alreadyPaid(op) {
+        try {
+            const r = await net(cfg.url + '/rest/v1/orders?select=status&id=eq.' + encodeURIComponent(op.order), { method: 'GET', headers: authHeaders() });
+            if (!r.ok) return false;
+            const rows = await r.json(); return Array.isArray(rows) && rows[0] && rows[0].status === 'paid';
+        } catch (e) { return false; }
+    }
     async function send(op) {
+        if (op.type === 'pay' && await alreadyPaid(op)) return 'ok';
         const rq = reqFor(op); if (!rq) return { fail: 'unknown' };
         let r; try { r = await net(rq[0], { method: rq[1], headers: Object.assign(authHeaders(), { Prefer: 'return=minimal' }), body: JSON.stringify(rq[2]) }); }
         catch (e) { return 'retry'; }
         if (r.ok) return 'ok';
-        // P0-6: the server may still have the two-argument confirm_payment. Drop the key
-        // once, retry, and remember for the rest of the session.
-        if (r.status === 404 && op.type === 'pay' && op.key && payKeySupported) {
-            payKeySupported = false;
-            return await send(op);
-        }
         let b = {}; try { b = await r.json(); } catch (e) {}
         const msg = String(b.message || '');
         if (r.status >= 500) return 'retry';

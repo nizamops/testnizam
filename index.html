@@ -9,7 +9,6 @@
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#181B1F">
     <link rel="stylesheet" href="vendor/fonts/cairo.css">
-    <link rel="stylesheet" href="vendor/fonts/brand-fonts.css">
     <link rel="stylesheet" href="vendor/fa/css/all.min.css">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23C9A24A'/><text x='16' y='23' font-size='20' font-weight='700' text-anchor='middle' fill='%23181B1F' font-family='sans-serif'>N</text></svg>">
     <link rel="stylesheet" href="style.css">
@@ -204,15 +203,22 @@
                 <div class="qr-hero">
                     <div class="qr-title"><i class="fa-solid fa-qrcode"></i> <span data-i18n="qr_label">QR Code الطاولات</span></div>
                     <div class="qr-sub" data-i18n="qr_sub">امسح للطلب من المنيو مباشرة</div>
-                    <div class="qr-box">
-                        <img id="qrCodeImagePage" src="" alt="QR Code">
+                    <div class="qr-poster" id="qrPosterPreview">
+                        <img class="qp-logo" id="qrPosterLogo" alt="" hidden>
+                        <div class="qp-title" id="qrPosterTitle"></div>
+                        <div class="qp-rule"></div>
+                        <div class="qp-text" id="qrPosterText"></div>
+                        <div class="qp-frame"><img id="qrCodeImagePage" src="" alt="QR Code"></div>
+                        <div class="qp-band"></div>
                     </div>
-                    <div style="font-size:12px; color:var(--text-muted); margin-top:6px;">
-                        <i class="fa-solid fa-info-circle"></i> <span data-i18n="scan_qr">امسح الكود لفتح منيو العميل</span>
+                    <div class="field" style="text-align:start;margin-top:14px;">
+                        <label data-i18n="qr_poster_text_label">النص تحت الاسم</label>
+                        <input type="text" id="qrPosterInput" maxlength="60" oninput="updateQrPoster(true)">
                     </div>
                     <div class="qr-actions" style="margin-top:12px;">
-                        <button class="btn btn-primary btn-sm" onclick="generateQRCodePage()"><i class="fa-solid fa-rotate"></i> <span data-i18n="generate">توليد</span></button>
+                        <button class="btn btn-primary btn-sm" onclick="printMenuPoster()"><i class="fa-solid fa-print"></i> <span data-i18n="qr_print">طباعة / حفظ PDF</span></button>
                         <button class="btn btn-ghost btn-sm" onclick="downloadQRPage()"><i class="fa-solid fa-download"></i> <span data-i18n="download_qr">تحميل QR</span></button>
+                        <button class="btn btn-ghost btn-sm" onclick="generateQRCodePage()"><i class="fa-solid fa-rotate"></i> <span data-i18n="generate">توليد</span></button>
                     </div>
                 </div>
                 <button class="btn btn-ghost btn-block" onclick="navigateTo('view-dashboard')"><i class="fa-solid fa-arrow-right"></i> <span data-i18n="back">رجوع</span></button>
@@ -298,19 +304,6 @@
                 <p data-i18n="scan_order">امسح واطلب من مكانك</p>
             </div>
 
-            <div id="customerTypeBox" style="display:none; margin-bottom:16px; background:var(--bg-card); border-radius:var(--radius-md); padding:14px 16px; border:1px solid var(--border-light);">
-                <label style="font-size:13px; font-weight:600; color:var(--text-secondary); display:block; margin-bottom:8px;" data-i18n="ot_type_label">نوع الطلب</label>
-                <div class="seg" id="customerTypeSeg"></div>
-            </div>
-            <div id="customerExtFields" style="display:none; margin-bottom:16px; background:var(--bg-card); border-radius:var(--radius-md); padding:14px 16px; border:1px solid var(--border-light);">
-                <div class="field"><label data-i18n="ot_c_name">الاسم</label><input id="custName" maxlength="60" autocomplete="name"></div>
-                <div class="field"><label data-i18n="ot_c_phone">رقم الموبايل</label><input id="custPhone" type="tel" inputmode="tel" maxlength="20" dir="ltr" autocomplete="tel"></div>
-                <div id="custDeliveryFields" style="display:none;">
-                    <div class="field"><label data-i18n="ot_zone">المنطقة</label><select id="custZone" onchange="updateCustomerCartUI()"></select></div>
-                    <div class="field"><label data-i18n="ot_c_address">العنوان بالتفصيل</label><input id="custAddress" maxlength="200" autocomplete="street-address"></div>
-                </div>
-            </div>
-
             <div style="margin-bottom:16px; background:var(--bg-card); border-radius:var(--radius-md); padding:14px 16px; border:1px solid var(--border-light);">
                 <label style="font-size:13px; font-weight:600; color:var(--text-secondary); display:block; margin-bottom:6px;">اختر رقم الطاولة</label>
                 <select id="customerTableSelect" style="width:100%; padding:12px 16px; background:var(--bg-input); border:2px solid var(--border); border-radius:var(--radius-sm); color:var(--text-primary); font-size:16px; outline:none; font-family:var(--font);">
@@ -336,7 +329,6 @@
                         <div class="summary-row"><span data-i18n="subtotal">المجموع</span><span id="cartSubtotal">0</span></div>
                         <div class="summary-row" id="serviceFeeRow"><span data-i18n="service_fee">رسوم الخدمة (<span id="serviceFeePercent">0</span>%)</span><span id="cartServiceFee">0</span></div>
                         <div class="summary-row" id="vatRow"><span data-i18n="vat">ضريبة القيمة المضافة (<span id="vatPercent">14</span>%)</span><span id="cartVat">0</span></div>
-                        <div class="summary-row" id="deliveryFeeRow" style="display:none;"><span data-i18n="ot_delivery_fee">رسوم التوصيل</span><span id="cartDeliveryFee">0</span></div>
                         <div class="summary-row total"><span data-i18n="total">الإجمالي</span><span class="amount" id="customerCartTotal">0</span></div>
                     </div>
                     <button class="btn btn-primary btn-block" onclick="submitCustomerOrder()"><i class="fa-solid fa-check"></i> <span data-i18n="confirm_order">تأكيد الطلب</span></button>
@@ -474,7 +466,6 @@
                 <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permCreateOrders" checked> <span data-i18n="perm_create_orders">إنشاء طلبات</span></label>
                 <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permAddExpense"> <span data-i18n="perm_add_expense">إضافة مصروف</span></label>
                 <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permDeleteExpense"> <span data-i18n="perm_delete_expense">مسح المصروف</span></label>
-                <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permDeliveryCash"> <span data-i18n="perm_delivery_cash">جرد كاش الدليفري</span></label>
                 <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permCloseShift"> <span data-i18n="perm_close_shift">إقفال الشيفت</span></label>
                 <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permPrintReceipt" checked> <span data-i18n="perm_print_receipt">طباعة الفواتير</span></label>
                 <label style="display:flex;align-items:center;gap:8px;font-weight:500;color:var(--text-primary);cursor:pointer;"><input type="checkbox" id="permManageMenu"> <span data-i18n="perm_manage_menu">إدارة المنيو</span></label>
@@ -523,64 +514,21 @@
         </div>
     </div>
 
-    <!-- Delivery Zone Sheet -->
-    <div class="overlay" id="zoneOverlay">
-        <div class="sheet">
-            <div class="sheet-handle"></div>
-            <div class="sheet-title"><span data-i18n="ot_zone_add">منطقة توصيل</span><button class="close-x" onclick="closeSheet('zoneOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
-            <div class="field"><label data-i18n="ot_zone_name">اسم المنطقة</label><input id="zoneName" maxlength="60" autocomplete="off"></div>
-            <div class="field"><label data-i18n="ot_zone_fee">رسوم التوصيل</label><input id="zoneFee" type="number" inputmode="decimal" min="0" step="0.5"></div>
-            <label class="ot-check"><input type="checkbox" id="zoneActive" checked> <span data-i18n="ot_active">شغّال</span></label>
-            <button class="btn btn-primary btn-block" onclick="saveZone()"><span data-i18n="save">حفظ</span></button>
-            <button class="btn btn-danger btn-block" id="zoneDeleteBtn" style="display:none;margin-top:8px;" onclick="deleteZone()"><i class="fa-solid fa-trash"></i> <span data-i18n="ot_delete">حذف</span></button>
-            <div class="error-text" id="zoneError"></div>
-        </div>
-    </div>
-
-    <!-- Delivery Driver Sheet -->
-    <div class="overlay" id="driverOverlay">
-        <div class="sheet">
-            <div class="sheet-handle"></div>
-            <div class="sheet-title"><span data-i18n="ot_driver_add">سواق توصيل</span><button class="close-x" onclick="closeSheet('driverOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
-            <div class="field"><label data-i18n="ot_driver_name">اسم السواق</label><input id="driverName" maxlength="60" autocomplete="off"></div>
-            <div class="field"><label data-i18n="ot_driver_phone">رقم الموبايل</label><input id="driverPhone" type="tel" inputmode="tel" maxlength="20" dir="ltr" autocomplete="off"></div>
-            <label class="ot-check"><input type="checkbox" id="driverActive" checked> <span data-i18n="ot_active">شغّال</span></label>
-            <button class="btn btn-primary btn-block" onclick="saveDriver()"><span data-i18n="save">حفظ</span></button>
-            <button class="btn btn-danger btn-block" id="driverDeleteBtn" style="display:none;margin-top:8px;" onclick="deleteDriver()"><i class="fa-solid fa-trash"></i> <span data-i18n="ot_delete">حذف</span></button>
-            <div class="error-text" id="driverError"></div>
-        </div>
-    </div>
-
-    <!-- Logo & Brand Settings Sheet -->
+    <!-- Logo Settings Sheet -->
     <div class="overlay" id="settingsLogoOverlay">
         <div class="sheet">
             <div class="sheet-handle"></div>
-            <div class="sheet-title"><span data-i18n="edit_logo">تعديل الشعار والهوية</span><button class="close-x" onclick="closeSheet('settingsLogoOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
+            <div class="sheet-title"><span data-i18n="edit_logo">إعدادات الشعار (Logo)</span><button class="close-x" onclick="closeSheet('settingsLogoOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
             <div class="field">
-                <label data-i18n="upload_logo">اختر صورة الشعار</label>
-                <input type="file" id="logoInput" accept="image/png,image/jpeg,image/webp" style="padding:8px;">
+                <label data-i18n="upload_logo">شعار المحل</label>
+                <input type="file" id="logoInput" accept="image/*" style="padding:8px;">
                 <div style="margin-top:8px; text-align:center;">
-                    <div id="logoPreview" style="display:none;"><div class="logo-stage"><img id="logoPreviewImg" class="logo-img" alt=""></div></div>
+                    <div id="logoPreview" style="display:none;"><img id="logoPreviewImg" style="max-width:120px;max-height:120px;border-radius:50%;border:2px solid var(--primary);"></div>
                     <button class="btn btn-danger btn-sm" onclick="removeLogo()" id="removeLogoBtn" style="display:none;margin-top:8px;"><i class="fa-solid fa-trash"></i> <span data-i18n="remove_logo">حذف الشعار</span></button>
                 </div>
-                <div class="hint-text" style="font-size:12px;color:var(--text-muted);margin-top:6px;" data-i18n="logo_auto_fit">المقاس بيتظبط تلقائياً: الهوامش الفاضية بتتشال والصورة بتظهر كاملة من غير قص.</div>
             </div>
             <div class="field">
-                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="autoThemeFromLogo" checked> <span data-i18n="auto_theme">تطبيق ألوان الشعار على النظام كله (اختياري)</span></label>
-            </div>
-            <div id="brandOptions">
-                <div class="brand-colors">
-                    <label class="brand-swatch"><span data-i18n="brand_primary">اللون الرئيسي</span><input type="color" id="brandP" value="#e5a91c"></label>
-                    <label class="brand-swatch"><span data-i18n="brand_secondary">اللون الثانوي</span><input type="color" id="brandS" value="#c7931c"></label>
-                    <label class="brand-swatch"><span data-i18n="brand_accent">اللون الفرعي</span><input type="color" id="brandA" value="#e6c84f"></label>
-                </div>
-                <div class="brand-preview-bar"></div>
-                <button class="btn btn-ghost btn-sm" id="brandResetBtn" onclick="brandResetColors()" style="margin-top:8px;"><i class="fa-solid fa-wand-magic-sparkles"></i> <span data-i18n="brand_reset">استرجاع ألوان الشعار</span></button>
-            </div>
-            <div class="field" style="margin-top:12px;">
-                <label for="brandFont" data-i18n="brand_font">الخط</label>
-                <select id="brandFont"></select>
-                <div class="brand-font-sample" id="brandFontSample">Nizam - نظام · 0123456789</div>
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="autoThemeFromLogo" checked> <span data-i18n="auto_theme">استخدام ألوان الشعار كثيم (اختياري)</span></label>
             </div>
             <button class="btn btn-primary btn-block" onclick="saveLogo()"><span data-i18n="save_logo">حفظ الشعار</span></button>
             <div class="error-text" id="logoError"></div>
@@ -651,7 +599,6 @@
     ============================================================ -->
     <script src="vendor/supabase.js"></script>
     <script src="offline.js"></script>
-    <script src="brand.js"></script>
     <script src="config.js"></script>
     <script src="app.js"></script>
 </body>

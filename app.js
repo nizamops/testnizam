@@ -459,7 +459,7 @@ function applyTranslations() {
     renderMenuView();
     renderSettings();
     updateShiftIndicator();
-    renderReservationsView(); updateRsvBadge(); if (rsvPopupTable) renderRsvPopup();
+    renderReservationsView(); updateRsvBadge(); if (rsvPopupTable) renderRsvPopup(); updateQrPoster();
 }
 
 // ============================================================
@@ -1117,11 +1117,52 @@ async function generateQRCodePage() {
     if (!/^[a-z0-9][a-z0-9-]{3,40}$/.test(slug || '')) { showToast(t('error_general'), 'error'); return; }
     const baseUrl = window.location.origin + window.location.pathname;
     const customerUrl = baseUrl + '?customer=true&m=' + encodeURIComponent(slug);
-    const qrApiUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=' + encodeURIComponent(customerUrl);
-    document.getElementById('qrCodeImagePage').src = qrApiUrl;
+    qrCustomerUrl = customerUrl;
+    document.getElementById('qrCodeImagePage').src = qrImageUrl(customerUrl, 360);
     qrGenerated = true;
     localStorage.setItem('platepro_customer_url', customerUrl);
+    updateQrPoster();
     showToast(t('qr_generated'), 'success');
+}
+
+// ---------- بوستر المنيو (للطباعة / PDF) ----------
+let qrCustomerUrl = '';
+function qrImageUrl(url, size) {
+    return 'https://api.qrserver.com/v1/create-qr-code/?size=' + size + 'x' + size + '&margin=0&color=1f2a22&bgcolor=ffffff&data=' + encodeURIComponent(url);
+}
+function qrPosterText() {
+    const custom = (localStorage.getItem('nizam_qr_text') || '').trim();
+    return custom || t('qr_poster_default');
+}
+// بيحدّث المعاينة (والنص المخصص بيتحفظ على الجهاز)
+function updateQrPoster(fromInput) {
+    const inp = document.getElementById('qrPosterInput');
+    if (!inp) return;
+    if (fromInput) localStorage.setItem('nizam_qr_text', inp.value.trim().slice(0, 60));
+    else inp.value = localStorage.getItem('nizam_qr_text') || '';
+    inp.placeholder = t('qr_poster_default');
+    document.getElementById('qrPosterTitle').textContent = business ? business.name : '';
+    document.getElementById('qrPosterText').textContent = qrPosterText();
+    const lg = document.getElementById('qrPosterLogo'), src = businessLogo ? safeImg(businessLogo) : '';
+    lg.hidden = !src; if (src) lg.src = src; else lg.removeAttribute('src');
+}
+function printMenuPoster() {
+    const url = qrCustomerUrl || localStorage.getItem('platepro_customer_url');
+    if (!url || !business) { showToast(t('error_general'), 'error'); return; }
+    const logo = businessLogo ? safeImg(businessLogo) : '';
+    const p = document.getElementById('rsvPoster');
+    p.innerHTML = `<div class="qr-poster qr-poster-print">
+        ${logo ? `<img class="qp-logo" alt="" src="${escapeHtml(logo)}">` : ''}
+        <div class="qp-title">${escapeHtml(business.name)}</div>
+        <div class="qp-rule"></div>
+        <div class="qp-text">${escapeHtml(qrPosterText())}</div>
+        <div class="qp-frame"><img alt="QR" src="${escapeHtml(qrImageUrl(url, 720))}"></div>
+        <div class="qp-band"></div>
+    </div>`;
+    const imgs = [...p.querySelectorAll('img')];
+    const go = () => { document.body.classList.add('printing-rsv'); window.addEventListener('afterprint', () => document.body.classList.remove('printing-rsv'), { once: true }); window.print(); };
+    Promise.all(imgs.map(im => im.complete && im.naturalWidth ? 1 : new Promise((res, rej) => { im.onload = res; im.onerror = rej; })))
+        .then(go, () => showToast(t('rsv_qr_fail'), 'error'));
 }
 
 function downloadQRPage() {
@@ -4573,3 +4614,5 @@ Object.assign(translations.en, { set_g_appearance: 'Appearance & logo' });
 function okTs(v) { return String(v || '').replace(/[^0-9TZ:.+\-]/g, ''); }
 Object.assign(translations.ar, { err_table_busy: 'الترابيزة دي عليها طلب مفتوح بالفعل — اتحدّثت الشاشة، افتح الطلب الموجود وزوّد عليه' });
 Object.assign(translations.en, { err_table_busy: 'This table already has an open order — the screen was refreshed, open the existing order and add to it' });
+Object.assign(translations.ar, { qr_poster_default: 'امسح هنا', qr_poster_text_label: 'النص تحت اسم المكان (اتسابه فاضي = «امسح هنا»)', qr_print: 'طباعة / حفظ PDF' });
+Object.assign(translations.en, { qr_poster_default: 'Scan here', qr_poster_text_label: 'Text under the cafe name (leave empty for “Scan here”)', qr_print: 'Print / Save as PDF' });

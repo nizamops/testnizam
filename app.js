@@ -460,6 +460,7 @@ function applyTranslations() {
     renderSettings();
     updateShiftIndicator();
     renderReservationsView(); updateRsvBadge(); if (rsvPopupTable) renderRsvPopup(); updateQrPoster();
+    updateLoyBar(); renderLoySettingsSummary(); renderLoyaltyBar();
 }
 
 // ============================================================
@@ -1222,6 +1223,7 @@ async function loadCustomerData() {
         renderCustomerCategories();
         renderCustomerItems();
         updateCustomerCartUI();
+        loadLoyalty();
     } catch (e) { fail('خطأ في التحميل'); }
 }
 
@@ -1325,7 +1327,16 @@ function updateCustomerCartUI() {
     if (cart) cart.style.display = count > 0 ? 'block' : 'none';
 }
 
+function prepareCustomerInfoBox() {
+    const box = document.getElementById('customerInfoBox');
+    if (!box) return;
+    box.style.display = customerOpenOrder ? 'none' : '';              // لو عنده طلب مفتوح بياناته اتسجلت
+    const s = custSaved(), n = document.getElementById('custName'), p = document.getElementById('custPhone');
+    if (!n.value && s.name) n.value = s.name;
+    if (!p.value && s.phone) p.value = s.phone;
+}
 function showCustomerCart() {
+    prepareCustomerInfoBox();
     const container = document.getElementById('customerCartItems');
     if (customerCart.length === 0) {
         container.innerHTML = `<div class="empty">${t('empty_cart')}</div>`;
@@ -1386,6 +1397,14 @@ async function submitCustomerOrder() {
     if (customerCart.length === 0) { errEl.textContent = t('error_no_items'); return; }
     if (!tableId) { errEl.textContent = 'اختر رقم الطاولة أولاً'; return; }
     if (!customerBusiness) { errEl.textContent = t('error_general'); return; }
+    let cName = '', cPhone = '';
+    if (!customerOpenOrder) {                       // طلب جديد: لازم الاسم والموبايل
+        cName = document.getElementById('custName').value.trim(); cPhone = document.getElementById('custPhone').value.trim();
+        if (cName.length < 2) { errEl.textContent = t('cust_err_name'); return; }
+        if (!loyPhoneOk(cPhone)) { errEl.textContent = t('cust_err_phone'); return; }
+    }
+    if (window._custSubmitting) return;             // ضغطة مزدوجة
+    window._custSubmitting = true;
     try {
         // السيرفر بيحسب الأسعار والإجمالي؛ بنبعت بس id + كمية + ملاحظة
         const itemsArg = customerCart.map(i => ({ id: i.id, quantity: i.quantity, note: sanitizeNote(i.note) }));
@@ -1394,7 +1413,14 @@ async function submitCustomerOrder() {
             await rpc('customer_add_items', { p_biz: customerBusiness.id, p_order: customerOpenOrder.id, p_items: itemsArg });
         } else {
             const newId = await rpc('customer_order', { p_biz: customerBusiness.id, p_table: tableId, p_items: itemsArg });
-            if (newId) saveCustomerOrder(newId, tableId);
+            if (newId) {
+                saveCustomerOrder(newId, tableId);
+                try { localStorage.setItem('nizam_cust', JSON.stringify({ name: cName, phone: cPhone })); } catch (_) {}
+                try {
+                    const r = await rpc('customer_set_info', { p_biz: customerBusiness.id, p_order: newId, p_name: cName, p_phone: cPhone, p_token: loyToken() || null });
+                    if (r && r.token) { try { localStorage.setItem(loyTokKey(), r.token); } catch (_) {} }
+                } catch (_) { /* الطلب اتبعت فعلاً — بيانات العميل مش هتوقّفه */ }
+            }
         }
         customerCart = [];
         updateCustomerCartUI();
@@ -1404,6 +1430,8 @@ async function submitCustomerOrder() {
     } catch (e) {
         const m = String(e.message || ''); errEl.textContent = m.includes('item_unavailable') ? 'في صنف في طلبك بقى غير متوفر، امسحه وحاول تاني' : m.includes('table_busy') ? 'الطاولة أصبحت مشغولة، اختر طاولة أخرى' : (m.includes('feature_disabled') ? PLAN_MSG.customer : (m.includes('order_closed') ? (clearCustomerOrder(), 'طلبك السابق اتقفل، اعمل طلب جديد') : t('error_general')));
         loadCustomerData();
+    } finally {
+        window._custSubmitting = false;
     }
 }
 
@@ -1535,7 +1563,7 @@ function lockApp() {
     supabaseClient = window.makeClient(null);
     window.supabaseClient = supabaseClient;
     orders = {}; employees = []; menuItems = [];
-    reservations = []; rsvSettings = null; rsvSeen = null; closeRsvPopup();
+    reservations = []; rsvSettings = null; rsvSeen = null; closeRsvPopup(); loySet = null; updateLoyBar();
     document.getElementById('lockPinInput').value = '';
     document.getElementById('lockEmpPin').value = '';
     proceedToLock();
@@ -1571,6 +1599,7 @@ async function enterMainApp() {
 
     updateUIByPermissions();
     loadReservations(true).then(() => { updateRsvBadge(); renderTables(); });
+    loadLoySettings(true);
     applyTranslations();
     renderDashboard();
     renderTables();
@@ -2108,6 +2137,7 @@ function startAutoRefresh() {
             });
             await loadTables();
             await loadReservations(false);
+            loadLoySettings(false);
 
             // نحدّث الشاشة المفتوحة بس
             const view = document.querySelector('.view.active')?.id;
@@ -2527,11 +2557,6 @@ function openTableSheet(tableId) {
             return;
         }
 
-        if (table.status === 'occupied' || table.status === 'ready_to_serve') {
-            supabaseClient.from('tables').update({ status: 'available' }).eq('id', tableId).catch(() => {});
-            table.status = 'available';
-        }
-
         document.getElementById('tableSheetTitle').textContent = `${t('table')} ${table.number} (${table.capacity || 4} ${t('persons')})`;
         const body = document.getElementById('tableSheetBody');
 
@@ -2621,6 +2646,7 @@ function openTableSheet(tableId) {
                             <span class="badge ${statusBadgeMap[status] || 'badge-warning'}">${escapeHtml(statusLabelMap[status] || status)}</span>
                         </div>
                         <div id="orderItemsList"><div class="empty" style="padding:10px;">${t('loading')}</div></div>
+                        <div id="tableCustomerBox"></div>
                         
                         <div style="background:var(--bg-input);border-radius:var(--radius-sm);padding:10px 14px;margin:8px 0;">
                             <div style="display:flex;justify-content:space-between;padding:3px 0;font-size:13px;color:var(--text-secondary);">
@@ -2648,6 +2674,7 @@ function openTableSheet(tableId) {
                         <div class="error-text" id="tableSheetError"></div>`;
 
     loadOrderItems(activeOrder.id);
+    renderTableCustomerBox(activeOrder.id);
     openSheet('tableOverlay');
 }
 
@@ -3547,6 +3574,8 @@ function renderSettings() {
             <div class="panel" id="settingsTablesList"></div>`) +
         grp('reservations', 'fa-calendar-check', t('rsv_title'), '<span class="badge badge-inactive" id="rsvGroupBadge" hidden></span>', `
             <div class="panel" id="rsvSettingsSummary"></div>`) +
+        grp('loyalty', 'fa-gift', t('loy_title'), '<span class="badge badge-inactive" id="loyGroupBadge" hidden></span>', `
+            <div class="panel" id="loySettingsSummary"></div>`) +
         grp('payments', 'fa-credit-card', t('payment_methods'), count(paymentMethods.length), `
             <button class="btn btn-primary btn-sm" onclick="openPaymentMethodSheet()"><i class="fa-solid fa-plus"></i> ${t('add')}</button>
             <div class="panel" id="settingsPaymentMethods"></div>`) +
@@ -3560,6 +3589,7 @@ function renderSettings() {
     renderSettingsEmployees();
     renderMenuCategoriesList();
     renderRsvSettingsSummary();
+    renderLoySettingsSummary();
 }
 
 function renderSettingsTables() {
@@ -4616,3 +4646,310 @@ Object.assign(translations.ar, { err_table_busy: 'الترابيزة دي علي
 Object.assign(translations.en, { err_table_busy: 'This table already has an open order — the screen was refreshed, open the existing order and add to it' });
 Object.assign(translations.ar, { qr_poster_default: 'امسح هنا', qr_poster_text_label: 'النص تحت اسم المكان (اتسابه فاضي = «امسح هنا»)', qr_print: 'طباعة / حفظ PDF' });
 Object.assign(translations.en, { qr_poster_default: 'Scan here', qr_poster_text_label: 'Text under the cafe name (leave empty for “Scan here”)', qr_print: 'Print / Save as PDF' });
+
+// ============================================================
+// LOYALTY + CUSTOMER DATA — نقاط الولاء وبيانات العميل
+// ============================================================
+Object.assign(translations.ar, {
+    cust_info_title: 'بياناتك', cust_name: 'الاسم', cust_phone: 'رقم الموبايل', cust_info_hint: 'بنستخدمهم عشان نجهز طلبك ونحسبلك نقاط الولاء.',
+    cust_err_name: 'اكتب اسمك (حرفين على الأقل)', cust_err_phone: 'اكتب رقم موبايل صحيح',
+    loy_title: 'نقاط الولاء', loy_on: 'مفعّل', loy_off: 'متوقف',
+    loy_cust_bar: '⭐ رصيدك {p} نقطة — الهدية القادمة: {g} عند {n}', loy_cust_bar_new: '🎁 اجمع نقاط واستلم {g} عند {n} نقطة',
+    loy_sheet_title: 'نقاط الولاء', loy_hi: 'أهلاً {n}', loy_points: '{p} نقطة', loy_need: 'باقي {n} نقطة', loy_ready: 'جاهزة!',
+    loy_get_code: 'اعرض كود الهدية', loy_code_title: 'كود هديتك', loy_code_hint: 'اعرض الكود ده على الكاشير. صالح حتى {d}. بعد الاستلام رصيدك بيبدأ من الأول.',
+    loy_new_user: 'اطلب بمنيو الموبايل برقم موبايلك وهتبدأ تجمع نقاط.',
+    loy_how_order: 'كل طلب مدفوع = نقطة واحدة', loy_how_item: 'كل صنف (كوباية) في طلبك المدفوع = نقطة', loy_how_amount: 'كل {a} ج.م تدفعها = نقطة',
+    loy_err_not_enough: 'رصيدك لسه مش كفاية', loy_err_generic: 'تعذّر تنفيذ الطلب، حاول تاني',
+    loy_s_summary_mode: 'طريقة التجميع', loy_s_rewards: 'الهدايا', loy_s_none: 'مفيش هدايا متضافة', loy_s_pts: '{n} نقطة',
+    loy_s_configure: 'إعدادات الولاء', loy_s_redeem: 'استلام كود هدية', loy_s_log: 'سجل الهدايا',
+    loy_s_loading: 'جاري التحميل…', loy_s_fail: 'تعذّر تحميل إعدادات الولاء (تأكد من الاتصال)',
+    loy_m_order: 'لكل طلب مدفوع (نقطة لكل طلب)', loy_m_item: 'لكل صنف / كوباية', loy_m_amount: 'حسب المبلغ المدفوع',
+    loy_f_enable: 'تفعيل نظام الولاء', loy_f_mode: 'يكسب العميل نقاطه إزاي؟', loy_f_amount: 'كل كام جنيه = نقطة؟', loy_f_cats: 'الأصناف اللي بتتحسب (سيبها فاضية = كل الأصناف)',
+    loy_f_rewards: 'الهدايا (ممكن تضيف أكتر من هدية، كل واحدة بعدد نقاط)', loy_f_gift_ph: 'اسم الهدية (مثلاً: قهوة مجاناً)', loy_f_pts_ph: 'نقاط', loy_f_add: 'إضافة هدية', loy_f_ttl: 'صلاحية كود الهدية',
+    loy_ttl_1h: 'ساعة', loy_ttl_6h: '6 ساعات', loy_ttl_24h: '24 ساعة', loy_ttl_3d: '3 أيام', loy_ttl_7d: '7 أيام',
+    loy_f_note: 'لما العميل يستلم هديته رصيده بيرجع صفر ويعد من الأول.',
+    loy_v_reward: 'كل هدية لازم يكون ليها اسم وعدد نقاط صحيح', loy_v_amount: 'اكتب مبلغ صحيح', loy_saved: 'تم حفظ إعدادات الولاء',
+    loy_r_title: 'استلام كود هدية', loy_r_code: 'كود الهدية', loy_r_table: 'الترابيزة (اختياري — بتتسجل في السجل)', loy_r_none: 'من غير ترابيزة', loy_r_check: 'تحقق من الكود',
+    loy_r_give: 'تسليم الهدية', loy_r_customer: 'العميل', loy_r_gift: 'الهدية', loy_r_balance: 'الرصيد', loy_r_done: 'تم تسليم الهدية: {g}',
+    loy_e_invalid: 'الكود غير صحيح أو اتستخدم', loy_e_expired: 'الكود انتهت صلاحيته', loy_e_not_enough: 'رصيد العميل مش كفاية دلوقتي', loy_e_rate: 'محاولات كتير، استنى شوية',
+    loy_e_bad_phone: 'رقم الموبايل غير صحيح', loy_e_bad_name: 'اكتب الاسم', loy_e_order_closed: 'الطلب اتقفل', loy_e_not_found: 'مفيش عميل بالرقم ده', loy_e_forbidden: 'ملكش صلاحية',
+    loy_log_title: 'سجل الهدايا', loy_log_empty: 'لسه مفيش هدايا اتسلّمت', loy_log_table: 'ترابيزة {n}', loy_log_lookup: 'استعلام عن رصيد عميل (رقم الموبايل)', loy_log_btn: 'استعلام',
+    loy_log_result: '{n}: {p} نقطة',
+    loy_attach: 'ربط عميل بالطلب (نقاط الولاء)', loy_attach_btn: 'ربط', loy_attached: 'تم ربط العميل بالطلب',
+    loy_bar_btn: 'استلام كود هدية'
+});
+Object.assign(translations.en, {
+    cust_info_title: 'Your details', cust_name: 'Name', cust_phone: 'Mobile number', cust_info_hint: 'We use these to prepare your order and track your loyalty points.',
+    cust_err_name: 'Enter your name (2+ characters)', cust_err_phone: 'Enter a valid mobile number',
+    loy_title: 'Loyalty points', loy_on: 'Enabled', loy_off: 'Off',
+    loy_cust_bar: '⭐ You have {p} points — next gift: {g} at {n}', loy_cust_bar_new: '🎁 Collect points and get {g} at {n} points',
+    loy_sheet_title: 'Loyalty points', loy_hi: 'Hi {n}', loy_points: '{p} points', loy_need: '{n} more points', loy_ready: 'Ready!',
+    loy_get_code: 'Show gift code', loy_code_title: 'Your gift code', loy_code_hint: 'Show this code to the cashier. Valid until {d}. After you collect it your balance starts from zero.',
+    loy_new_user: 'Order from the mobile menu with your phone number to start collecting points.',
+    loy_how_order: 'Every paid order = 1 point', loy_how_item: 'Every item (cup) in a paid order = 1 point', loy_how_amount: 'Every {a} EGP you pay = 1 point',
+    loy_err_not_enough: 'Your balance is not enough yet', loy_err_generic: 'Something went wrong, please try again',
+    loy_s_summary_mode: 'How points are earned', loy_s_rewards: 'Gifts', loy_s_none: 'No gifts added yet', loy_s_pts: '{n} points',
+    loy_s_configure: 'Loyalty settings', loy_s_redeem: 'Redeem gift code', loy_s_log: 'Gift log',
+    loy_s_loading: 'Loading…', loy_s_fail: "Couldn't load loyalty settings (check your connection)",
+    loy_m_order: 'Per paid order (1 point per order)', loy_m_item: 'Per item / cup', loy_m_amount: 'By amount paid',
+    loy_f_enable: 'Enable loyalty program', loy_f_mode: 'How do customers earn points?', loy_f_amount: 'How many EGP = 1 point?', loy_f_cats: 'Counted categories (leave empty = all items)',
+    loy_f_rewards: 'Gifts (add as many as you like, each with its own points)', loy_f_gift_ph: 'Gift name (e.g. Free coffee)', loy_f_pts_ph: 'Points', loy_f_add: 'Add gift', loy_f_ttl: 'Gift code validity',
+    loy_ttl_1h: '1 hour', loy_ttl_6h: '6 hours', loy_ttl_24h: '24 hours', loy_ttl_3d: '3 days', loy_ttl_7d: '7 days',
+    loy_f_note: "When a customer collects a gift, their balance goes back to zero and counts from the start.",
+    loy_v_reward: 'Every gift needs a name and a valid number of points', loy_v_amount: 'Enter a valid amount', loy_saved: 'Loyalty settings saved',
+    loy_r_title: 'Redeem gift code', loy_r_code: 'Gift code', loy_r_table: 'Table (optional — recorded in the log)', loy_r_none: 'No table', loy_r_check: 'Check code',
+    loy_r_give: 'Give the gift', loy_r_customer: 'Customer', loy_r_gift: 'Gift', loy_r_balance: 'Balance', loy_r_done: 'Gift given: {g}',
+    loy_e_invalid: 'Invalid or already used code', loy_e_expired: 'This code has expired', loy_e_not_enough: "The customer's balance is no longer enough", loy_e_rate: 'Too many attempts, wait a moment',
+    loy_e_bad_phone: 'Invalid phone number', loy_e_bad_name: 'Enter the name', loy_e_order_closed: 'The order is closed', loy_e_not_found: 'No customer with this number', loy_e_forbidden: "You don't have permission",
+    loy_log_title: 'Gift log', loy_log_empty: 'No gifts given yet', loy_log_table: 'Table {n}', loy_log_lookup: "Check a customer's balance (phone number)", loy_log_btn: 'Check',
+    loy_log_result: '{n}: {p} points',
+    loy_attach: 'Link a customer to this order (loyalty points)', loy_attach_btn: 'Link', loy_attached: 'Customer linked to the order',
+    loy_bar_btn: 'Redeem gift code'
+});
+
+// ---------- مساعدات ----------
+const LOY_MODES = ['order', 'item', 'amount'];
+let loySet = null, loyAt = 0, loyEditRewards = [], loyPub = null, loyMeData = null, loyTimer = null;
+function loyErr(code) { const k = 'loy_e_' + code; return translations[currentLang][k] ? t(k) : t('error_general'); }
+function loyHow(mode, amt) { return t('loy_how_' + mode, { a: amt }); }
+function loyFmtDate(iso) { return new Date(iso).toLocaleString(currentLang === 'ar' ? 'ar-EG' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }); }
+function loyPhoneOk(p) { return /^\+?[0-9]{8,15}$/.test(String(p || '').replace(/[\s\-()]/g, '')); }
+
+// ======================= جهة الكاشير / الأونر =======================
+async function loadLoySettings(force) {
+    if (!currentUser || !hasPermission('tables')) return;
+    if (!force && loySet && Date.now() - loyAt < 300000) return;
+    try { loySet = await rpc('loy_get_settings'); loyAt = Date.now(); } catch (e) { /* أوفلاين أو لسه ما اتركّبش الـ SQL */ }
+    updateLoyBar();
+}
+function updateLoyBar() {
+    const bar = document.getElementById('loyTablesBar');
+    if (!bar) return;
+    bar.innerHTML = (loySet && loySet.enabled && hasPermission('payment'))
+        ? `<div class="rsv-bar" data-loy="redeem"><span><i class="fa-solid fa-gift"></i> ${t('loy_title')}</span><button type="button" class="btn btn-primary btn-xs" data-loy="redeem"><i class="fa-solid fa-ticket"></i> ${t('loy_bar_btn')}</button></div>` : '';
+}
+document.addEventListener('click', e => {
+    const b = e.target.closest('[data-loy]');
+    if (b && b.closest('#loyTablesBar')) openLoyRedeem();
+});
+
+async function renderLoySettingsSummary() {
+    const el = document.getElementById('loySettingsSummary');
+    if (!el) return;
+    if (!loySet) {
+        el.innerHTML = `<div class="empty" style="padding:12px;">${t('loy_s_loading')}</div>`;
+        await loadLoySettings(true);
+        if (!loySet) { el.innerHTML = `<div class="empty" style="padding:12px;">${t('loy_s_fail')}</div>`; return; }
+    }
+    const s = loySet, gb = document.getElementById('loyGroupBadge');
+    if (gb) { gb.hidden = false; gb.textContent = s.enabled ? t('loy_on') : t('loy_off'); gb.className = 'badge ' + (s.enabled ? 'badge-success' : 'badge-inactive'); }
+    const rw = (s.rewards || []).map(r => `<div class="list-row"><div class="row-title">${escapeHtml(r.name)}</div><div class="row-value mono">${t('loy_s_pts', { n: Number(r.points_required) })}</div></div>`).join('');
+    el.innerHTML = `
+        <div class="list-row"><div class="row-title">${t('loy_s_summary_mode')}</div><div class="row-sub">${escapeHtml(loyHow(s.earn_mode, s.amount_per_point))}</div></div>
+        <div class="section-title">${t('loy_s_rewards')}</div>${rw || `<div class="empty" style="padding:8px;">${t('loy_s_none')}</div>`}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            ${hasPermission('settings') ? `<button class="btn btn-primary btn-sm" onclick="openLoySettings()"><i class="fa-solid fa-sliders"></i> ${t('loy_s_configure')}</button>` : ''}
+            ${hasPermission('payment') ? `<button class="btn btn-ghost btn-sm" onclick="openLoyRedeem()"><i class="fa-solid fa-ticket"></i> ${t('loy_s_redeem')}</button>
+            <button class="btn btn-ghost btn-sm" onclick="openLoyLog()"><i class="fa-solid fa-clock-rotate-left"></i> ${t('loy_s_log')}</button>` : ''}
+        </div>`;
+}
+
+// ---------- إعدادات الولاء (أونر) ----------
+function openLoySettings() {
+    if (!loySet) return;
+    const s = loySet, cats = new Set((s.categories || []).map(String));
+    loyEditRewards = (s.rewards || []).map(r => ({ id: r.id, name: r.name, points_required: r.points_required, active: r.active !== false }));
+    const sel = (id, val, opts) => `<select id="${id}">${opts.map(o => `<option value="${o[0]}" ${String(o[0]) === String(val) ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>`;
+    document.getElementById('loySettingsBody').innerHTML = `
+        <div class="field"><label class="rsv-check"><input type="checkbox" id="loyEnabled" ${s.enabled ? 'checked' : ''}> <span>${t('loy_f_enable')}</span></label></div>
+        <div class="field"><label>${t('loy_f_mode')}</label>${sel('loyMode', s.earn_mode, LOY_MODES.map(m => [m, t('loy_m_' + m)]))}</div>
+        <div class="field" id="loyAmtBox"><label>${t('loy_f_amount')}</label><input type="number" id="loyAmt" min="1" step="1" class="mono" value="${Number(s.amount_per_point) || 10}"></div>
+        <div class="field" id="loyCatsBox"><label>${t('loy_f_cats')}</label>
+            ${menuCategories.map(c => `<label class="rsv-check"><input type="checkbox" data-loy-cat="${safeId(c.id)}" ${cats.has(String(c.id).toLowerCase()) ? 'checked' : ''}> <span>${escapeHtml(c.name)}</span></label>`).join('')}</div>
+        <div class="section-title">${t('loy_f_rewards')}</div>
+        <div id="loyRewardsBox"></div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="loyAddReward()"><i class="fa-solid fa-plus"></i> ${t('loy_f_add')}</button>
+        <div class="field" style="margin-top:12px;"><label>${t('loy_f_ttl')}</label>${sel('loyTtl', s.code_ttl_min, [[60, t('loy_ttl_1h')], [360, t('loy_ttl_6h')], [1440, t('loy_ttl_24h')], [4320, t('loy_ttl_3d')], [10080, t('loy_ttl_7d')]])}</div>
+        <div class="rsv-hint">${t('loy_f_note')}</div>
+        <button class="btn btn-primary btn-block" style="margin-top:12px;" onclick="saveLoySettings()">${t('save')}</button>
+        <div class="error-text" id="loySettingsError"></div>`;
+    const sync = () => { const m = document.getElementById('loyMode').value; document.getElementById('loyAmtBox').style.display = m === 'amount' ? '' : 'none'; document.getElementById('loyCatsBox').style.display = m === 'item' ? '' : 'none'; };
+    document.getElementById('loyMode').onchange = sync; sync();
+    renderLoyRewardRows();
+    openSheet('loySettingsOverlay');
+}
+function renderLoyRewardRows() {
+    const box = document.getElementById('loyRewardsBox'); if (!box) return;
+    box.innerHTML = loyEditRewards.map((r, i) => `
+        <div class="loy-rw-row">
+            <input type="text" maxlength="60" value="${escapeHtml(r.name)}" placeholder="${t('loy_f_gift_ph')}" data-i="${i}" data-k="name">
+            <input type="number" min="1" max="100000" class="mono" value="${Number(r.points_required) || ''}" placeholder="${t('loy_f_pts_ph')}" data-i="${i}" data-k="points_required">
+            <button type="button" class="btn btn-danger btn-xs" data-rm="${i}"><i class="fa-solid fa-trash"></i></button>
+        </div>`).join('');
+    box.oninput = e => { const i = e.target.dataset.i; if (i === undefined) return; loyEditRewards[i][e.target.dataset.k] = e.target.dataset.k === 'name' ? e.target.value : parseInt(e.target.value, 10) || 0; };
+    box.onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { loyEditRewards.splice(+b.dataset.rm, 1); renderLoyRewardRows(); } };
+}
+function loyAddReward() { if (loyEditRewards.length >= 10) return; loyEditRewards.push({ name: '', points_required: 0, active: true }); renderLoyRewardRows(); }
+async function saveLoySettings() {
+    if (!requireOnline()) return;
+    const err = document.getElementById('loySettingsError'); err.textContent = '';
+    const mode = document.getElementById('loyMode').value, amt = parseFloat(document.getElementById('loyAmt').value);
+    if (mode === 'amount' && !(amt > 0)) { err.textContent = t('loy_v_amount'); return; }
+    const rewards = loyEditRewards.map(r => ({ id: r.id || undefined, name: String(r.name || '').trim(), points_required: parseInt(r.points_required, 10), active: true }));
+    if (rewards.some(r => !r.name || !(r.points_required >= 1))) { err.textContent = t('loy_v_reward'); return; }
+    const cfg = {
+        enabled: document.getElementById('loyEnabled').checked, earn_mode: mode, amount_per_point: mode === 'amount' ? amt : (Number(loySet.amount_per_point) || 10),
+        categories: [...document.querySelectorAll('[data-loy-cat]:checked')].map(x => x.dataset.loyCat),
+        code_ttl_min: parseInt(document.getElementById('loyTtl').value, 10), rewards
+    };
+    try {
+        loySet = await rpc('loy_save_settings', { p_cfg: cfg }); loyAt = Date.now();
+        closeSheet('loySettingsOverlay'); showToast(t('loy_saved'), 'success');
+        renderLoySettingsSummary(); updateLoyBar();
+    } catch (e) { err.textContent = t('error_general'); }
+}
+
+// ---------- استلام كود هدية (كاشير) ----------
+function openLoyRedeem() {
+    if (!hasPermission('payment')) return;
+    document.getElementById('loyRedeemBody').innerHTML = `
+        <div class="field"><label>${t('loy_r_code')}</label><input type="text" id="loyCodeIn" maxlength="8" dir="ltr" class="mono" autocomplete="off" style="text-transform:uppercase;letter-spacing:4px;font-size:20px;text-align:center;"></div>
+        <div class="field"><label>${t('loy_r_table')}</label><select id="loyTableIn"><option value="">${t('loy_r_none')}</option>${[...tables].sort((a, b) => a.number - b.number).map(x => `<option value="${safeId(x.id)}">${t('table')} ${escapeHtml(x.number)}</option>`).join('')}</select></div>
+        <button class="btn btn-primary btn-block" id="loyCheckBtn">${t('loy_r_check')}</button>
+        <div id="loyRedeemPreview"></div>
+        <div class="error-text" id="loyRedeemError"></div>`;
+    document.getElementById('loyCheckBtn').onclick = loyCheckCode;
+    openSheet('loyRedeemOverlay');
+}
+async function loyCheckCode() {
+    if (!requireOnline()) return;
+    const err = document.getElementById('loyRedeemError'), pv = document.getElementById('loyRedeemPreview'); err.textContent = ''; pv.innerHTML = '';
+    const code = document.getElementById('loyCodeIn').value.trim();
+    try {
+        const r = await rpc('loy_lookup_code', { p_code: code });
+        if (r.error) { err.textContent = loyErr(r.error === 'rate_limited' ? 'rate' : r.error); return; }
+        pv.innerHTML = `<div class="loy-preview">
+            <div><span class="rsv-hint">${t('loy_r_gift')}</span><div class="loy-big">${escapeHtml(r.reward)}</div></div>
+            <div><span class="rsv-hint">${t('loy_r_customer')}</span><div>${escapeHtml(r.name)} · <span dir="ltr">${escapeHtml(r.phone)}</span></div></div>
+            <div><span class="rsv-hint">${t('loy_r_balance')}</span><div>${t('loy_points', { p: Number(r.points) })} / ${Number(r.points_required)}</div></div>
+            ${r.enough ? `<button class="btn btn-success btn-block" id="loyGiveBtn" data-code="${escapeHtml(r.code)}"><i class="fa-solid fa-gift"></i> ${t('loy_r_give')}</button>` : `<div class="error-text">${t('loy_e_not_enough')}</div>`}
+        </div>`;
+        const gb = document.getElementById('loyGiveBtn'); if (gb) gb.onclick = () => loyGive(gb.dataset.code, gb);
+    } catch (e) { err.textContent = t('error_general'); }
+}
+async function loyGive(code, btn) {
+    if (!requireOnline()) return;
+    btn.disabled = true;
+    try {
+        const r = await rpc('loy_redeem', { p_code: code, p_table: document.getElementById('loyTableIn').value || null });
+        if (r.error) { document.getElementById('loyRedeemError').textContent = loyErr(r.error); btn.disabled = false; return; }
+        closeSheet('loyRedeemOverlay'); showToast(t('loy_r_done', { g: r.reward }), 'success');
+    } catch (e) { document.getElementById('loyRedeemError').textContent = t('error_general'); btn.disabled = false; }
+}
+
+// ---------- سجل الهدايا + استعلام رصيد ----------
+async function openLoyLog() {
+    if (!hasPermission('payment')) return;
+    document.getElementById('loyLogBody').innerHTML = `
+        <div class="field"><label>${t('loy_log_lookup')}</label>
+            <div style="display:flex;gap:8px;"><input type="tel" id="loyLookupIn" dir="ltr" class="mono" maxlength="20"><button class="btn btn-primary btn-sm" id="loyLookupBtn">${t('loy_log_btn')}</button></div>
+            <div id="loyLookupOut" class="rsv-hint" style="margin-top:6px;"></div></div>
+        <div id="loyLogList"><div class="empty" style="padding:12px;">${t('loy_s_loading')}</div></div>`;
+    document.getElementById('loyLookupBtn').onclick = async () => {
+        const out = document.getElementById('loyLookupOut'); out.textContent = '';
+        try { const r = await rpc('loy_customer_lookup', { p_phone: document.getElementById('loyLookupIn').value });
+            out.textContent = r.error ? loyErr(r.error === 'rate_limited' ? 'rate' : r.error) : t('loy_log_result', { n: r.name, p: r.points }); }
+        catch (e) { out.textContent = t('error_general'); }
+    };
+    openSheet('loyLogOverlay');
+    try {
+        const list = await rpc('loy_log', { p_from: new Date(Date.now() - 30 * 86400000).toISOString(), p_to: new Date(Date.now() + 86400000).toISOString() });
+        document.getElementById('loyLogList').innerHTML = (list && list.length) ? list.map(r => `
+            <div class="rsv-card"><div class="rsv-head"><span class="rsv-name">${escapeHtml(r.reward)}</span><span class="rsv-hint">${escapeHtml(loyFmtDate(r.at))}</span></div>
+            <div class="rsv-meta"><div><i class="fa-solid fa-user"></i> ${escapeHtml(r.name)} · <span dir="ltr">${escapeHtml(r.phone)}</span></div>
+            ${r.table ? `<div><i class="fa-solid fa-chair"></i> ${t('loy_log_table', { n: escapeHtml(r.table) })}</div>` : ''}
+            <div class="rsv-hint">${Number(r.points_before)} ${t('loy_s_pts', { n: '' }).trim()} · ${escapeHtml(r.by || '')}</div></div></div>`).join('')
+            : `<div class="empty" style="padding:12px;">${t('loy_log_empty')}</div>`;
+    } catch (e) { document.getElementById('loyLogList').innerHTML = `<div class="empty" style="padding:12px;">${t('error_general')}</div>`; }
+}
+
+// ---------- عميل الطلب جوه شيت الترابيزة ----------
+async function renderTableCustomerBox(orderId) {
+    const box = document.getElementById('tableCustomerBox');
+    if (!box || !hasPermission('tables')) return;
+    let info = null;
+    try { info = await rpc('loy_order_customer', { p_order: orderId }); } catch (e) { return; }
+    if (!document.getElementById('tableCustomerBox')) return;
+    if (info) { box.innerHTML = `<div class="loy-cust"><i class="fa-solid fa-user"></i> ${escapeHtml(info.name)} · <span dir="ltr">${escapeHtml(info.phone)}</span>${loySet && loySet.enabled ? ` · ⭐ ${Number(info.points)}` : ''}</div>`; return; }
+    if (!(loySet && loySet.enabled)) return;
+    box.innerHTML = `<details class="loy-attach"><summary>${t('loy_attach')}</summary>
+        <div class="loy-attach-row"><input type="text" id="loyAttName" maxlength="60" placeholder="${t('cust_name')}"><input type="tel" id="loyAttPhone" maxlength="20" dir="ltr" placeholder="${t('cust_phone')}">
+        <button type="button" class="btn btn-primary btn-sm" id="loyAttBtn">${t('loy_attach_btn')}</button></div><div class="error-text" id="loyAttErr"></div></details>`;
+    document.getElementById('loyAttBtn').onclick = async () => {
+        if (!requireOnline()) return;
+        const err = document.getElementById('loyAttErr'); err.textContent = '';
+        try {
+            const r = await rpc('staff_set_order_customer', { p_order: orderId, p_name: document.getElementById('loyAttName').value, p_phone: document.getElementById('loyAttPhone').value });
+            if (r.error) { err.textContent = loyErr(r.error); return; }
+            showToast(t('loy_attached'), 'success'); renderTableCustomerBox(orderId);
+        } catch (e) { err.textContent = t('error_general'); }
+    };
+}
+
+// ======================= جهة العميل (صفحة المنيو) =======================
+const loyTokKey = () => 'nizam_loy:' + (customerBusiness ? customerBusiness.id : '');
+function loyToken() { try { return localStorage.getItem(loyTokKey()) || ''; } catch (e) { return ''; } }
+function custSaved() { try { return JSON.parse(localStorage.getItem('nizam_cust') || '{}') || {}; } catch (e) { return {}; } }
+
+async function loadLoyalty() {
+    if (!customerBusiness) return;
+    try { loyPub = await rpc('loy_public', { p_biz: customerBusiness.id }); } catch (e) { loyPub = null; }
+    loyMeData = null;
+    if (loyPub && loyPub.enabled && loyToken()) {
+        try { const m = await rpc('loy_me', { p_biz: customerBusiness.id, p_token: loyToken() }); if (!m.error) loyMeData = m; } catch (e) { /* ignore */ }
+    }
+    renderLoyaltyBar();
+}
+function renderLoyaltyBar() {
+    const el = document.getElementById('loyaltyBar');
+    if (!el) return;
+    if (!loyPub || !loyPub.enabled || !(loyPub.rewards || []).length) { el.hidden = true; el.innerHTML = ''; return; }
+    const rw = loyPub.rewards, pts = loyMeData ? loyMeData.points : 0;
+    const next = rw.find(r => r.points_required > pts) || rw[rw.length - 1];
+    const txt = loyMeData ? t('loy_cust_bar', { p: Number(pts), g: escapeHtml(next.name), n: Number(next.points_required) })
+        : t('loy_cust_bar_new', { g: escapeHtml(rw[0].name), n: Number(rw[0].points_required) });
+    el.hidden = false;
+    el.innerHTML = `<button type="button" class="loy-bar" onclick="openLoyaltySheet()"><span>${txt}</span><i class="fa-solid fa-chevron-down"></i></button>`;
+}
+async function openLoyaltySheet() {
+    openSheet('loyaltyOverlay');
+    await refreshLoyaltySheet();
+    clearInterval(loyTimer);
+    loyTimer = setInterval(() => { const o = document.getElementById('loyaltyOverlay'); if (!o || !o.classList.contains('show')) { clearInterval(loyTimer); return; } refreshLoyaltySheet(); }, 12000);
+}
+async function refreshLoyaltySheet() {
+    const body = document.getElementById('loyaltyBody');
+    if (!body || !loyPub) return;
+    if (loyToken()) { try { const m = await rpc('loy_me', { p_biz: customerBusiness.id, p_token: loyToken() }); loyMeData = m.error ? null : m; } catch (e) { /* keep */ } }
+    renderLoyaltyBar();
+    const rw = loyPub.rewards || [], pts = loyMeData ? Number(loyMeData.points) : 0;
+    let h = `<div class="rsv-hint" style="margin-bottom:8px;">${escapeHtml(loyHow(loyPub.mode, loyPub.amount_per_point))}</div>`;
+    if (loyMeData) h += `<div class="loy-big" style="margin-bottom:10px;">${t('loy_hi', { n: escapeHtml(loyMeData.name) })} — ${t('loy_points', { p: pts })}</div>`;
+    else h += `<div class="rsv-hint" style="margin-bottom:10px;">${t('loy_new_user')}</div>`;
+    h += rw.map(r => {
+        const need = Math.max(0, r.points_required - pts), pct = Math.min(100, Math.round(pts / r.points_required * 100));
+        return `<div class="loy-rw"><div class="rsv-head"><b>${escapeHtml(r.name)}</b><span class="rsv-hint">${need ? t('loy_need', { n: need }) : t('loy_ready')} · ${Number(r.points_required)}</span></div>
+            <div class="loy-prog"><div style="width:${pct}%"></div></div>
+            ${loyMeData && !need ? `<button type="button" class="btn btn-primary btn-sm" data-reward="${safeId(r.id)}"><i class="fa-solid fa-gift"></i> ${t('loy_get_code')}</button>` : ''}</div>`;
+    }).join('');
+    if (loyMeData && loyMeData.code) h = `<div class="loy-code"><div class="rsv-hint">${t('loy_code_title')} — ${escapeHtml(loyMeData.code.reward)}</div><div class="loy-code-v" dir="ltr">${escapeHtml(loyMeData.code.code)}</div><div class="rsv-hint">${t('loy_code_hint', { d: escapeHtml(loyFmtDate(loyMeData.code.expires_at)) })}</div></div>` + h;
+    body.innerHTML = h + `<div class="error-text" id="loyaltyErr"></div>`;
+    body.querySelectorAll('[data-reward]').forEach(b => b.onclick = async () => {
+        b.disabled = true;
+        try {
+            const r = await rpc('loy_get_code', { p_biz: customerBusiness.id, p_token: loyToken(), p_reward: b.dataset.reward });
+            if (r.error) { document.getElementById('loyaltyErr').textContent = r.error === 'not_enough' ? t('loy_err_not_enough') : t('loy_err_generic'); b.disabled = false; return; }
+            await refreshLoyaltySheet();
+        } catch (e) { document.getElementById('loyaltyErr').textContent = t('loy_err_generic'); b.disabled = false; }
+    });
+}

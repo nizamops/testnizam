@@ -1570,3 +1570,26 @@ input[type="checkbox"][id^="perm"] { width: 20px !important; height: 20px; flex:
     #rsvPoster .qr-poster-print .qp-frame { width: 70mm; height: 70mm; padding: 5mm; border-width: 1.2mm; border-radius: 7mm; }
     #rsvPoster .qr-poster-print .qp-band { height: 14mm; margin: 10mm -12mm 0; }
 }
+
+/* ============================================================
+   LOYALTY + CUSTOMER INFO
+   ============================================================ */
+#loyTablesBar:empty { display: none; }
+.cust-info { margin: 10px 0; }
+#loyaltyBar { margin-bottom: 14px; }
+#loyaltyBar .loy-bar { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--primary); border-radius: var(--radius-md, 12px); padding: 12px 14px; font: inherit; font-weight: 600; cursor: pointer; text-align: start; }
+.loy-big { font-weight: 700; font-size: 16px; }
+.loy-rw { background: var(--bg-input); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+.loy-prog { height: 8px; background: var(--border); border-radius: 6px; margin: 8px 0; overflow: hidden; }
+.loy-prog > div { height: 100%; background: var(--primary); border-radius: 6px; }
+.loy-code { text-align: center; border: 2px dashed var(--primary); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+.loy-code-v { font-size: 38px; font-weight: 800; letter-spacing: 8px; margin: 6px 0; font-family: monospace; }
+.loy-rw-row { display: flex; gap: 6px; margin-bottom: 8px; align-items: center; }
+.loy-rw-row input:first-child { flex: 1; min-width: 0; }
+.loy-rw-row input.mono { width: 84px; }
+.loy-preview { background: var(--bg-input); border-radius: 12px; padding: 12px; margin-top: 12px; display: grid; gap: 8px; }
+.loy-cust { background: var(--bg-input); border-radius: 10px; padding: 8px 12px; margin: 8px 0; font-size: 13px; }
+.loy-attach { margin: 8px 0; font-size: 13px; }
+.loy-attach summary { cursor: pointer; color: var(--primary); }
+.loy-attach-row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.loy-attach-row input { flex: 1; min-width: 110px; }

@@ -167,6 +167,7 @@
         <div class="view" id="view-tables">
             <div class="section-title" data-i18n="tables">الطاولات</div>
             <div id="rsvTablesBar"></div>
+            <div id="loyTablesBar"></div>
             <div class="tables-grid" id="tablesGrid"></div>
         </div>
 
@@ -312,6 +313,8 @@
                 <div style="font-size:11px; color:var(--text-muted); margin-top:4px;"><i class="fa-solid fa-info-circle"></i> اختر رقم الطاولة اللي قاعد عليها</div>
             </div>
 
+            <div id="loyaltyBar" hidden></div>
+
             <div class="customer-categories" id="customerCategories"></div>
             <div id="customerMenuItems"></div>
 
@@ -331,8 +334,22 @@
                         <div class="summary-row" id="vatRow"><span data-i18n="vat">ضريبة القيمة المضافة (<span id="vatPercent">14</span>%)</span><span id="cartVat">0</span></div>
                         <div class="summary-row total"><span data-i18n="total">الإجمالي</span><span class="amount" id="customerCartTotal">0</span></div>
                     </div>
+                    <div id="customerInfoBox" class="cust-info">
+                        <div class="section-title" data-i18n="cust_info_title">بياناتك</div>
+                        <div class="field"><label data-i18n="cust_name">الاسم</label><input type="text" id="custName" maxlength="60" autocomplete="name"></div>
+                        <div class="field"><label data-i18n="cust_phone">رقم الموبايل</label><input type="tel" id="custPhone" maxlength="20" inputmode="tel" dir="ltr" autocomplete="tel"></div>
+                        <div class="rsv-hint" data-i18n="cust_info_hint">بنستخدمهم عشان نجهز طلبك ونحسبلك نقاط الولاء.</div>
+                    </div>
                     <button class="btn btn-primary btn-block" onclick="submitCustomerOrder()"><i class="fa-solid fa-check"></i> <span data-i18n="confirm_order">تأكيد الطلب</span></button>
                     <div class="error-text" id="customerCartError"></div>
+                </div>
+            </div>
+
+            <div class="overlay" id="loyaltyOverlay">
+                <div class="sheet">
+                    <div class="sheet-handle"></div>
+                    <div class="sheet-title"><span data-i18n="loy_sheet_title">نقاط الولاء</span><button class="close-x" onclick="closeSheet('loyaltyOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
+                    <div id="loyaltyBody"></div>
                 </div>
             </div>
 
@@ -588,6 +605,17 @@
             <div id="rsvManualBody"></div>
         </div>
     </div>
+
+    <!-- Loyalty: settings / redeem / log sheets -->
+    <div class="overlay" id="loySettingsOverlay"><div class="sheet"><div class="sheet-handle"></div>
+        <div class="sheet-title"><span data-i18n="loy_s_configure">إعدادات الولاء</span><button class="close-x" onclick="closeSheet('loySettingsOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
+        <div id="loySettingsBody"></div></div></div>
+    <div class="overlay" id="loyRedeemOverlay"><div class="sheet"><div class="sheet-handle"></div>
+        <div class="sheet-title"><span data-i18n="loy_r_title">استلام كود هدية</span><button class="close-x" onclick="closeSheet('loyRedeemOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
+        <div id="loyRedeemBody"></div></div></div>
+    <div class="overlay" id="loyLogOverlay"><div class="sheet"><div class="sheet-handle"></div>
+        <div class="sheet-title"><span data-i18n="loy_log_title">سجل الهدايا</span><button class="close-x" onclick="closeSheet('loyLogOverlay')"><i class="fa-solid fa-xmark"></i></button></div>
+        <div id="loyLogBody"></div></div></div>
 
     <!-- QR poster (للطباعة / حفظ PDF) -->
     <div id="rsvPoster" aria-hidden="true"></div>

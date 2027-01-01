@@ -512,6 +512,59 @@ function openFeesSettings() {
 // ============================================================
 // LOGO MANAGEMENT
 // ============================================================
+// ---------- ثيم من ألوان الشعار ----------
+function _rgb2hsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, df = mx - mn;
+    if (!df) return [0, 0, l];
+    const s = l > 0.5 ? df / (2 - mx - mn) : df / (mx + mn);
+    let h = mx === r ? (g - b) / df + (g < b ? 6 : 0) : mx === g ? (b - r) / df + 2 : (r - g) / df + 4;
+    return [h * 60, s, l];
+}
+function _hsl2hex(h, s, l) {
+    l = Math.min(1, Math.max(0, l));
+    const f = n => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l); return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+    return '#' + [f(0), f(8), f(4)].map(v => v.toString(16).padStart(2, '0')).join('');
+}
+// بيطلّع اللون المميّز للشعار (بيتجاهل الأبيض والأسود والرمادي). null لو الشعار بلا لون واضح.
+function logoPalette(src) {
+    return new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const c = document.createElement('canvas'); c.width = c.height = 64;
+                const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 64, 64);
+                const d = x.getImageData(0, 0, 64, 64).data, bins = Array.from({ length: 12 }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+                for (let i = 0; i < d.length; i += 4) {
+                    if (d[i + 3] < 128) continue;
+                    const [h, s, l] = _rgb2hsl(d[i], d[i + 1], d[i + 2]), v = Math.max(d[i], d[i + 1], d[i + 2]) / 255;
+                    if (s < 0.3 || v < 0.25 || l > 0.93) continue;
+                    const bin = bins[Math.floor(h / 30) % 12], wgt = s * v;
+                    bin.w += wgt; bin.r += d[i] * wgt; bin.g += d[i + 1] * wgt; bin.b += d[i + 2] * wgt;
+                }
+                const top = bins.reduce((m, b) => b.w > m.w ? b : m, bins[0]);
+                if (top.w < 3) { resolve(null); return; }
+                const [h, s0, l0] = _rgb2hsl(top.r / top.w, top.g / top.w, top.b / top.w);
+                const s = Math.max(0.55, s0), l = Math.min(0.58, Math.max(0.44, l0));
+                const primary = _hsl2hex(h, s, l), rgb = [1, 3, 5].map(k => parseInt(primary.slice(k, k + 2), 16));
+                const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+                resolve({ primary, dark: _hsl2hex(h, s, l - 0.1), light: _hsl2hex(h, s, l + 0.12), glow: `rgba(${rgb.join(',')},0.14)`, on: lum > 0.55 ? '#111111' : '#ffffff' });
+            } catch (e) { resolve(null); }
+        };
+        img.onerror = () => resolve(null);
+        img.src = src;
+    });
+}
+function applyLogoTheme() {
+    const st = document.documentElement.style, keys = ['--primary', '--primary-dark', '--primary-light', '--primary-glow', '--on-primary'];
+    let p = null; try { p = JSON.parse(localStorage.getItem('nizam_logo_palette') || 'null'); } catch (e) { /* ignore */ }
+    const hex = /^#[0-9a-f]{6}$/i, ok = p && hex.test(p.primary) && hex.test(p.dark) && hex.test(p.light) && hex.test(p.on) && /^rgba\(\d{1,3},\d{1,3},\d{1,3},[0-9.]+\)$/.test(p.glow);
+    if (localStorage.getItem('nizam_logo_theme') === '1' && ok) {
+        st.setProperty('--primary', p.primary); st.setProperty('--primary-dark', p.dark); st.setProperty('--primary-light', p.light);
+        st.setProperty('--primary-glow', p.glow); st.setProperty('--on-primary', p.on);
+    } else keys.forEach(k => st.removeProperty(k));
+}
+
 function loadLogo() {
     const saved = localStorage.getItem('platepro_logo');
     if (saved) {
@@ -519,6 +572,7 @@ function loadLogo() {
         updateLogoUI();
         refitStoredLogo();
     }
+    applyLogoTheme();
 }
 
 function updateLogoUI() {
@@ -538,6 +592,7 @@ function openLogoSettings() {
     document.getElementById('logoPreview').style.display = 'none';
     document.getElementById('removeLogoBtn').style.display = businessLogo ? 'inline-flex' : 'none';
     document.getElementById('logoError').textContent = '';
+    document.getElementById('autoThemeFromLogo').checked = localStorage.getItem('nizam_logo_theme') === '1';
     if (businessLogo) {
         document.getElementById('logoPreviewImg').src = businessLogo;
         document.getElementById('logoPreview').style.display = 'block';
@@ -579,37 +634,52 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-function saveLogo() {
+async function saveLogo() {
     const fileInput = document.getElementById('logoInput');
     const errEl = document.getElementById('logoError');
+    errEl.textContent = '';
+    const wantTheme = document.getElementById('autoThemeFromLogo').checked;
 
-    if (fileInput.files.length === 0) {
-        errEl.textContent = t('error_general');
-        return;
-    }
-
-    const file = fileInput.files[0];
-    const reader = new LogoReader();
-    reader.onload = function(event) {
-        businessLogo = event.target.result;
-        localStorage.setItem('platepro_logo', businessLogo);
-        localStorage.setItem('platepro_logo_fit', '2');
-        rsvSyncLogo(businessLogo);
+    // بيحفظ اختيار الثيم ويطبّقه (مش لازم ترفع صورة جديدة عشان تغيّر الاختيار ده)
+    const finish = async () => {
+        localStorage.setItem('nizam_logo_theme', wantTheme ? '1' : '0');
+        if (wantTheme && businessLogo) {
+            const p = await logoPalette(businessLogo);
+            if (p) localStorage.setItem('nizam_logo_palette', JSON.stringify(p));
+            else { localStorage.setItem('nizam_logo_theme', '0'); showToast(t('logo_no_color'), 'error'); }
+        }
+        applyLogoTheme();
         updateLogoUI();
         closeSheet('settingsLogoOverlay');
         showToast(t('logo_saved'), 'success');
         renderSettings();
     };
+
+    if (fileInput.files.length === 0) {
+        if (!businessLogo) { errEl.textContent = t('logo_pick_first'); return; }
+        await finish();                       // الشعار موجود: بس بنحفظ الإعدادات
+        return;
+    }
+
+    const reader = new LogoReader();
+    reader.onload = async function(event) {
+        businessLogo = event.target.result;
+        localStorage.setItem('platepro_logo', businessLogo);
+        localStorage.setItem('platepro_logo_fit', '2');
+        rsvSyncLogo(businessLogo);
+        await finish();
+    };
     reader.onerror = function() {
         errEl.textContent = t('error_upload');
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(fileInput.files[0]);
 }
 
 function removeLogo() {
     if (!confirm(t('remove_logo') + '؟')) return;
     businessLogo = null;
     localStorage.removeItem('platepro_logo');
+    localStorage.removeItem('nizam_logo_palette'); localStorage.setItem('nizam_logo_theme', '0'); applyLogoTheme();
     rsvSyncLogo(null);
     updateLogoUI();
     document.getElementById('logoPreview').style.display = 'none';
@@ -862,6 +932,7 @@ function refitStoredLogo() {
             const out = fitLogoImage(img);
             businessLogo = out; localStorage.setItem('platepro_logo', out);
             localStorage.setItem('platepro_logo_fit', '2'); localStorage.removeItem('platepro_logo_synced');
+            if (localStorage.getItem('nizam_logo_theme') === '1') logoPalette(out).then(p => { if (p) { localStorage.setItem('nizam_logo_palette', JSON.stringify(p)); applyLogoTheme(); } });
             updateLogoUI(); if (document.getElementById('settingsContent')) renderSettings();
         } catch (e) { localStorage.setItem('platepro_logo_fit', '2'); }
     };
@@ -5026,3 +5097,5 @@ async function refreshLoyaltySheet() {
         } catch (e) { document.getElementById('loyaltyErr').textContent = t('loy_err_generic'); b.disabled = false; }
     });
 }
+Object.assign(translations.ar, { auto_theme: 'استخدام ألوان الشعار كثيم (اختياري)', logo_pick_first: 'اختار صورة الشعار الأول', logo_no_color: 'مفيش لون مميز في الشعار (أبيض/أسود/رمادي) — الثيم فضل زي ما هو' });
+Object.assign(translations.en, { auto_theme: 'Use logo colors as theme (optional)', logo_pick_first: 'Choose a logo image first', logo_no_color: 'No distinctive color in the logo (white/black/gray) — theme unchanged' });

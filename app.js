@@ -517,6 +517,7 @@ function loadLogo() {
     if (saved) {
         businessLogo = saved;
         updateLogoUI();
+        refitStoredLogo();
     }
 }
 
@@ -550,7 +551,7 @@ document.addEventListener('DOMContentLoaded', function() {
         logoInput.addEventListener('change', function(e) {
             const file = e.target.files[0];
             if (file) {
-                const reader = new SafeImageReader();
+                const reader = new LogoReader();
                 reader.onload = function(event) {
                     document.getElementById('logoPreviewImg').src = event.target.result;
                     document.getElementById('logoPreview').style.display = 'block';
@@ -588,10 +589,11 @@ function saveLogo() {
     }
 
     const file = fileInput.files[0];
-    const reader = new SafeImageReader();
+    const reader = new LogoReader();
     reader.onload = function(event) {
         businessLogo = event.target.result;
         localStorage.setItem('platepro_logo', businessLogo);
+        localStorage.setItem('platepro_logo_fit', '2');
         rsvSyncLogo(businessLogo);
         updateLogoUI();
         closeSheet('settingsLogoOverlay');
@@ -793,6 +795,77 @@ class SafeImageReader {
         img.onerror = () => { URL.revokeObjectURL(url); fail(); };
         img.src = url;
     }
+}
+// ---------- ضبط اللوجو تلقائياً: بيشيل الهوامش الفاضية ويحطه في مربع من غير ما يقص منه ----------
+function fitLogoImage(img) {
+    const W0 = img.naturalWidth || img.width, H0 = img.naturalHeight || img.height;
+    const k0 = Math.min(1, 1024 / Math.max(W0, H0));
+    const w = Math.max(1, Math.round(W0 * k0)), h = Math.max(1, Math.round(H0 * k0));
+    const src = document.createElement('canvas'); src.width = w; src.height = h;
+    const sx = src.getContext('2d', { willReadFrequently: true });
+    sx.drawImage(img, 0, 0, w, h);
+    let data = null; try { data = sx.getImageData(0, 0, w, h).data; } catch (e) { /* مش هنقدر نقرا البكسلات */ }
+    let box = { x0: 0, y0: 0, x1: w - 1, y1: h - 1 }, transparent = false, bg = [255, 255, 255], busyBg = false;
+    if (data) {
+        const px = (x, y) => { const i = (y * w + x) * 4; return [data[i], data[i + 1], data[i + 2], data[i + 3]]; };
+        const corners = [px(0, 0), px(w - 1, 0), px(0, h - 1), px(w - 1, h - 1)];
+        transparent = corners.some(c => c[3] < 200);
+        if (!transparent) bg = [0, 1, 2].map(j => Math.round(corners.reduce((s, c) => s + c[j], 0) / 4));
+        const spread = [0, 1, 2].reduce((m, j) => Math.max(m, Math.max(...corners.map(c => c[j])) - Math.min(...corners.map(c => c[j]))), 0);
+        busyBg = !transparent && spread > 40;           // صورة/تدرّج: منقصش، ونسيب الهوامش شفافة
+        if (transparent || spread <= 40) {              // خلفية سادة أو شفافة بس
+            let x0 = w, y0 = h, x1 = -1, y1 = -1;
+            for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                const i = (y * w + x) * 4;
+                const on = transparent ? data[i + 3] > 24
+                    : data[i + 3] > 24 && (Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2])) > 48;
+                if (on) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+            }
+            if (x1 >= x0 && y1 >= y0 && (x1 - x0 + 1) * (y1 - y0 + 1) >= w * h * 0.01) box = { x0, y0, x1, y1 };
+        }
+    }
+    const cw = box.x1 - box.x0 + 1, ch = box.y1 - box.y0 + 1;
+    let last = '';
+    for (const size of [512, 384, 256, 192]) {
+        const c = document.createElement('canvas'); c.width = c.height = size;
+        const x = c.getContext('2d');
+        x.imageSmoothingQuality = 'high';
+        if (!transparent && !busyBg) { x.fillStyle = `rgb(${bg.join(',')})`; x.fillRect(0, 0, size, size); }
+        const inner = size * 0.88, k = Math.min(inner / cw, inner / ch, 2);
+        const dw = cw * k, dh = ch * k;
+        x.drawImage(src, box.x0, box.y0, cw, ch, (size - dw) / 2, (size - dh) / 2, dw, dh);
+        last = (transparent || busyBg) ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.9);
+        if (last.length < 140000) return last;           // حد السيرفر لصورة اللوجو
+    }
+    return last;
+}
+class LogoReader {
+    readAsDataURL(file) {
+        const fail = () => { if (this.onerror) this.onerror(new Error('bad image')); };
+        if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) { fail(); return; }
+        const url = URL.createObjectURL(file), img = new Image();
+        img.onload = () => {
+            let out; try { out = fitLogoImage(img); } catch (e) { URL.revokeObjectURL(url); fail(); return; }
+            URL.revokeObjectURL(url);
+            if (this.onload) this.onload({ target: { result: out } });
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); fail(); };
+        img.src = url;
+    }
+}
+// اللوجو القديم المتخزّن: بيتظبط مرة واحدة تلقائي
+function refitStoredLogo() {
+    if (!businessLogo || localStorage.getItem('platepro_logo_fit') === '2') return;
+    const img = new Image();
+    img.onload = () => {
+        try {
+            const out = fitLogoImage(img);
+            businessLogo = out; localStorage.setItem('platepro_logo', out);
+            localStorage.setItem('platepro_logo_fit', '2'); localStorage.removeItem('platepro_logo_synced');
+            updateLogoUI(); if (document.getElementById('settingsContent')) renderSettings();
+        } catch (e) { localStorage.setItem('platepro_logo_fit', '2'); }
+    };
+    img.src = businessLogo;
 }
 // قفل تلقائي بعد 10 دقايق خمول
 let _idleT;
@@ -3559,7 +3632,7 @@ function renderSettings() {
             </div>
             <div class="section-title" data-i18n="logo">الشعار</div>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                ${businessLogo ? `<img src="${safeImg(businessLogo)}" style="width:60px;height:60px;border-radius:50%;border:2px solid var(--primary);object-fit:cover;">` : '<span style="color:var(--text-muted);">' + t('no_logo') + '</span>'}
+                ${businessLogo ? `<img src="${safeImg(businessLogo)}" style="width:60px;height:60px;border-radius:50%;border:2px solid var(--primary);object-fit:contain;">` : '<span style="color:var(--text-muted);">' + t('no_logo') + '</span>'}
                 <button class="btn btn-primary btn-sm" onclick="openLogoSettings()"><i class="fa-solid fa-pen"></i> ${t('edit_logo')}</button>
             </div>`) +
         grp('fees', 'fa-percent', t('fees'), `<span class="set-count mono">${serviceFeePercent}% · ${vatPercent}%</span>`, `
@@ -4251,11 +4324,11 @@ async function loadRsvSettings(force) {
     if (!force && rsvSettings && Date.now() - rsvSetLast < 300000) return;
     try { rsvSettings = await rpc('rsv_get_settings'); rsvSetLast = Date.now(); } catch (e) { /* أوفلاين أو الميزة مش متفعّلة */ }
     // مزامنة لوجو الجهاز مرة واحدة مع صفحة الحجز العامة
-    if (rsvSettings && !rsvSettings.has_logo && businessLogo && !rsvLogoTried && hasPermission('settings')) { rsvLogoTried = true; rsvSyncLogo(businessLogo); }
+    if (rsvSettings && businessLogo && !rsvLogoTried && hasPermission('settings') && (!rsvSettings.has_logo || localStorage.getItem('platepro_logo_synced') !== '2')) { rsvLogoTried = true; rsvSyncLogo(businessLogo); }
 }
 function rsvSyncLogo(img) {
     if (!currentUser || !hasPermission('settings') || !navigator.onLine) return;
-    rpc('rsv_set_logo', { p_image: img || null }).then(() => { if (rsvSettings) rsvSettings.has_logo = !!img; })
+    rpc('rsv_set_logo', { p_image: img || null }).then(() => { if (rsvSettings) rsvSettings.has_logo = !!img; try { localStorage.setItem('platepro_logo_synced', '2'); } catch (e) {} })
         .catch(() => showToast(t('rsv_logo_fail'), 'error'));
 }
 
@@ -4536,11 +4609,11 @@ function openRsvSettings() {
     const presets = [30, 45, 60, 90, 120, 150, 180], isCustom = !presets.includes(s.duration_min);
     const minOpts = arr => arr.map(m => [m, m === 0 ? t('rsv_none') : rsvMin(m)]);
     document.getElementById('rsvSettingsBody').innerHTML = `
-        <div class="field"><label class="rsv-check"><input type="checkbox" id="rsvEnabled" ${s.enabled ? 'checked' : ''}> <span>${t('rsv_enable')}</span></label></div>
+        <label class="sw-row"><span>${t('rsv_enable')}</span><span class="sw"><input type="checkbox" id="rsvEnabled" ${s.enabled ? 'checked' : ''}><i></i></span></label>
         <div class="section-title">${t('rsv_hours')}</div>
         ${RSV_DAY_ORDER.map(d => { const h = hrs[d] || { open: true, from: '10:00', to: '23:00' }; return `
-            <div class="list-row" style="gap:6px;flex-wrap:wrap;">
-                <label class="rsv-check" style="min-width:90px;"><input type="checkbox" data-wh-open="${d}" ${h.open ? 'checked' : ''}> <span>${t('rsv_d' + d)}</span></label>
+            <div class="list-row rsv-hours" style="gap:8px;flex-wrap:wrap;">
+                <label class="sw-inline"><span class="sw"><input type="checkbox" data-wh-open="${d}" ${h.open ? 'checked' : ''}><i></i></span><span>${t('rsv_d' + d)}</span></label>
                 <span dir="ltr"><input type="time" data-wh-from="${d}" value="${escapeHtml(h.from)}"> → <input type="time" data-wh-to="${d}" value="${escapeHtml(h.to)}"></span>
             </div>`; }).join('')}
         <div class="rsv-hint">${t('rsv_hours_hint')}</div>
@@ -4553,7 +4626,7 @@ function openRsvSettings() {
         <div class="field"><label>${t('rsv_hold')}</label>${sel('rsvHold', s.hold_min, minOpts([15, 30, 60, 120, 240, 720]))}</div>
         <div class="field"><label>${t('rsv_remind')}</label>${sel('rsvRemind', s.remind_before_min, minOpts([30, 60, 120]))}</div>
         <div class="section-title">${t('rsv_sec_zones')}</div>
-        <div class="field"><label class="rsv-check"><input type="checkbox" id="rsvZonesOn" ${s.zones_enabled ? 'checked' : ''}> <span>${t('rsv_zones_on')}</span></label></div>
+        <label class="sw-row"><span>${t('rsv_zones_on')}</span><span class="sw"><input type="checkbox" id="rsvZonesOn" ${s.zones_enabled ? 'checked' : ''}><i></i></span></label>
         <div class="field"><label>${t('rsv_zones_list')}</label><input type="text" id="rsvZones" maxlength="300" placeholder="${t('rsv_zones_ph')}" value="${escapeHtml((s.zones || []).join('، '))}"></div>
         <div class="section-title">${t('rsv_sec_contact')}</div>
         <div class="field"><label>${t('rsv_ctype')}</label>${sel('rsvCType', s.contact_type, [['whatsapp', t('rsv_c_whatsapp')], ['instagram', t('rsv_c_instagram')], ['phone', t('rsv_c_phone')], ['link', t('rsv_c_link')]])}</div>
@@ -4757,15 +4830,15 @@ async function renderLoySettingsSummary() {
 // ---------- إعدادات الولاء (أونر) ----------
 function openLoySettings() {
     if (!loySet) return;
-    const s = loySet, cats = new Set((s.categories || []).map(String));
+    const s = loySet, curMode = LOY_MODES.includes(s.earn_mode) ? s.earn_mode : 'order', cats = new Set((s.categories || []).map(x => String(x).toLowerCase()));
     loyEditRewards = (s.rewards || []).map(r => ({ id: r.id, name: r.name, points_required: r.points_required, active: r.active !== false }));
     const sel = (id, val, opts) => `<select id="${id}">${opts.map(o => `<option value="${o[0]}" ${String(o[0]) === String(val) ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>`;
     document.getElementById('loySettingsBody').innerHTML = `
-        <div class="field"><label class="rsv-check"><input type="checkbox" id="loyEnabled" ${s.enabled ? 'checked' : ''}> <span>${t('loy_f_enable')}</span></label></div>
-        <div class="field"><label>${t('loy_f_mode')}</label>${sel('loyMode', s.earn_mode, LOY_MODES.map(m => [m, t('loy_m_' + m)]))}</div>
+        <label class="sw-row"><span>${t('loy_f_enable')}</span><span class="sw"><input type="checkbox" id="loyEnabled" ${s.enabled ? 'checked' : ''}><i></i></span></label>
+        <div class="field"><label>${t('loy_f_mode')}</label>${sel('loyMode', curMode, LOY_MODES.map(m => [m, t('loy_m_' + m)]))}</div>
+        <div id="loyCatsBox" style="margin-bottom:14px;"><div class="rsv-hint" style="margin-bottom:8px;">${t('loy_f_cats')}</div>
+            ${menuCategories.map(c => `<label class="sw-row" style="margin-bottom:8px;"><span>${escapeHtml(c.name)}</span><span class="sw"><input type="checkbox" data-loy-cat="${safeId(c.id)}" ${cats.has(String(c.id).toLowerCase()) ? 'checked' : ''}><i></i></span></label>`).join('')}</div>
         <div class="field" id="loyAmtBox"><label>${t('loy_f_amount')}</label><input type="number" id="loyAmt" min="1" step="1" class="mono" value="${Number(s.amount_per_point) || 10}"></div>
-        <div class="field" id="loyCatsBox"><label>${t('loy_f_cats')}</label>
-            ${menuCategories.map(c => `<label class="rsv-check"><input type="checkbox" data-loy-cat="${safeId(c.id)}" ${cats.has(String(c.id).toLowerCase()) ? 'checked' : ''}> <span>${escapeHtml(c.name)}</span></label>`).join('')}</div>
         <div class="section-title">${t('loy_f_rewards')}</div>
         <div id="loyRewardsBox"></div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="loyAddReward()"><i class="fa-solid fa-plus"></i> ${t('loy_f_add')}</button>
@@ -4799,7 +4872,7 @@ async function saveLoySettings() {
     if (rewards.some(r => !r.name || !(r.points_required >= 1))) { err.textContent = t('loy_v_reward'); return; }
     const cfg = {
         enabled: document.getElementById('loyEnabled').checked, earn_mode: mode, amount_per_point: mode === 'amount' ? amt : (Number(loySet.amount_per_point) || 10),
-        categories: [...document.querySelectorAll('[data-loy-cat]:checked')].map(x => x.dataset.loyCat),
+        categories: mode === 'item' ? [...document.querySelectorAll('[data-loy-cat]:checked')].map(x => x.dataset.loyCat) : [],
         code_ttl_min: parseInt(document.getElementById('loyTtl').value, 10), rewards
     };
     try {

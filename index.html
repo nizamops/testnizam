@@ -544,9 +544,7 @@
                     <button class="btn btn-danger btn-sm" onclick="removeLogo()" id="removeLogoBtn" style="display:none;margin-top:8px;"><i class="fa-solid fa-trash"></i> <span data-i18n="remove_logo">حذف الشعار</span></button>
                 </div>
             </div>
-            <div class="field">
-                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="autoThemeFromLogo" checked> <span data-i18n="auto_theme">استخدام ألوان الشعار كثيم (اختياري)</span></label>
-            </div>
+            <label class="sw-row"><span data-i18n="auto_theme">استخدام ألوان الشعار كثيم (اختياري)</span><span class="sw"><input type="checkbox" id="autoThemeFromLogo"><i></i></span></label>
             <button class="btn btn-primary btn-block" onclick="saveLogo()"><span data-i18n="save_logo">حفظ الشعار</span></button>
             <div class="error-text" id="logoError"></div>
         </div>

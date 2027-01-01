@@ -565,7 +565,7 @@ body {
     width: 48px;
     height: 48px;
     border-radius: 50%;
-    object-fit: cover;
+    object-fit: contain;
     border: 2px solid rgba(255,255,255,0.3);
     margin-bottom: 6px;
 }
@@ -653,7 +653,7 @@ body {
     width: 60px;
     height: 60px;
     border-radius: 50%;
-    object-fit: cover;
+    object-fit: contain;
     border: 2px solid rgba(255,255,255,0.3);
     margin-bottom: 6px;
 }
@@ -1554,7 +1554,7 @@ input[type="checkbox"][id^="perm"] { width: 20px !important; height: 20px; flex:
    ============================================================ */
 .qr-poster { width: min(320px, 100%); margin: 0 auto; background: #F6F4EE; color: #26352B; border-radius: 16px; overflow: hidden; text-align: center; padding: 28px 24px 0; box-shadow: 0 8px 24px rgba(0,0,0,.25);
     -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.qr-poster .qp-logo { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; display: block; margin: 0 auto 10px; }
+.qr-poster .qp-logo { width: 56px; height: 56px; border-radius: 50%; object-fit: contain; display: block; margin: 0 auto 10px; }
 .qr-poster .qp-title { font-family: Georgia, 'Times New Roman', 'Cairo', serif; font-weight: 700; font-size: 28px; line-height: 1.2; word-break: break-word; }
 .qr-poster .qp-rule { width: 56px; height: 1px; background: #A7B39A; margin: 14px auto; }
 .qr-poster .qp-text { font-size: 15px; color: #4B5A4F; margin-bottom: 16px; word-break: break-word; }
@@ -1593,3 +1593,26 @@ input[type="checkbox"][id^="perm"] { width: 20px !important; height: 20px; flex:
 .loy-attach summary { cursor: pointer; color: var(--primary); }
 .loy-attach-row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .loy-attach-row input { flex: 1; min-width: 110px; }
+
+/* ============================================================
+   SWITCHES + INPUTS (settings sheets)
+   ============================================================ */
+.sw-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; cursor: pointer; font-weight: 600; margin-bottom: 14px; }
+.sw-inline { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; min-width: 110px; }
+.sw { position: relative; display: inline-block; width: 46px; height: 26px; flex: none; }
+.sw input, .field .sw input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; z-index: 1; -webkit-appearance: none; appearance: none; background: none; border: 0; }
+.sw i { position: absolute; inset: 0; background: var(--border); border-radius: 20px; transition: background .2s; }
+.sw i::after { content: ''; position: absolute; top: 3px; inset-inline-start: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: transform .2s; }
+.sw input:checked + i { background: var(--primary); }
+.sw input:checked + i::after { transform: translateX(20px); }
+[dir="rtl"] .sw input:checked + i::after { transform: translateX(-20px); }
+.sw input:focus-visible + i { outline: 2px solid var(--primary); outline-offset: 2px; }
+.loy-rw-row input, .loy-attach-row input, .rsv-hours input[type="time"] {
+    background: var(--bg-input); color: var(--text-primary); border: 2px solid transparent; border-radius: var(--radius-sm, 10px);
+    padding: 11px 14px; min-height: 44px; font-family: var(--font); font-size: 15px; outline: none; transition: border-color .2s;
+}
+.loy-rw-row input:focus, .loy-attach-row input:focus, .rsv-hours input[type="time"]:focus { border-color: var(--primary); background: var(--bg-card); }
+.loy-rw-row input::placeholder, .loy-attach-row input::placeholder { color: var(--text-muted); }
+.loy-rw-row { padding: 8px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; }
+.loy-rw-row input.mono { width: 92px; text-align: center; }
+.rsv-hours input[type="time"] { padding: 8px 10px; min-height: 40px; }
